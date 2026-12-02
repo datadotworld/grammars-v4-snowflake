@@ -152,7 +152,7 @@ alterStatement
     ;
 
 alterDatabase
-    : DATABASE_SYMBOL schemaRef alterDatabaseOption+
+    : DATABASE_SYMBOL schemaRef? alterDatabaseOption+
     ;
 
 alterDatabaseOption
@@ -163,7 +163,7 @@ alterDatabaseOption
 alterEvent
     : definerClause? EVENT_SYMBOL eventRef (ON_SYMBOL SCHEDULE_SYMBOL schedule)? (
         ON_SYMBOL COMPLETION_SYMBOL NOT_SYMBOL? PRESERVE_SYMBOL
-    )? (RENAME_SYMBOL TO_SYMBOL identifier)? (
+    )? (RENAME_SYMBOL TO_SYMBOL qualifiedIdentifier)? (
         ENABLE_SYMBOL
         | DISABLE_SYMBOL (ON_SYMBOL replica)?
     )? (COMMENT_SYMBOL textLiteral)? (DO_SYMBOL compoundStatement)?
@@ -188,7 +188,7 @@ alterServer
     ;
 
 alterTable
-    : onlineOption? TABLE_SYMBOL tableRef alterTableActions?
+    : TABLE_SYMBOL tableRef alterTableActions?
     ;
 
 alterTableActions
@@ -542,7 +542,7 @@ routineOption
     ;
 
 createIndex
-    : onlineOption? (
+    : (
         UNIQUE_SYMBOL? type = INDEX_SYMBOL indexName indexTypeClause? createIndexTarget indexOption*
         | type = FULLTEXT_SYMBOL INDEX_SYMBOL indexName createIndexTarget fulltextIndexOption*
         | type = SPATIAL_SYMBOL INDEX_SYMBOL indexName createIndexTarget spatialIndexOption*
@@ -776,7 +776,7 @@ dropProcedure
     ;
 
 dropIndex
-    : onlineOption? type = INDEX_SYMBOL indexRef ON_SYMBOL tableRef indexLockAndAlgorithm?
+    : type = INDEX_SYMBOL indexRef ON_SYMBOL tableRef indexLockAndAlgorithm?
     ;
 
 dropLogfileGroup
@@ -1400,10 +1400,17 @@ onError
     : jsonOnResponse ON_SYMBOL ERROR_SYMBOL
     ;
 
+// signed_literal in sql_yacc.yy: any literal but NULL, and a sign only before a number.
 jsonOnResponse
     : ERROR_SYMBOL
     | NULL_SYMBOL
-    | DEFAULT_SYMBOL textStringLiteral
+    | DEFAULT_SYMBOL (
+        textLiteral
+        | (PLUS_OPERATOR | MINUS_OPERATOR)? numLiteral
+        | temporalLiteral
+        | boolLiteral
+        | UNDERSCORE_CHARSET? (HEX_NUMBER | BIN_NUMBER)
+    )
     ;
 
 unionOption
@@ -2244,7 +2251,7 @@ tableAdministrationStatement
         QUICK_SYMBOL
         | EXTENDED_SYMBOL
     )?
-    | type = OPTIMIZE_SYMBOL noWriteToBinLog? TABLE_SYMBOL tableRefList
+    | type = OPTIMIZE_SYMBOL noWriteToBinLog? (TABLE_SYMBOL | TABLES_SYMBOL) tableRefList
     | type = REPAIR_SYMBOL noWriteToBinLog? TABLE_SYMBOL tableRefList repairType*
     ;
 
@@ -2355,7 +2362,7 @@ optionValueListContinued
 
 optionValueNoOptionType
     : lvalueVariable equal setExprOrDefault
-    | charsetClause
+    | charset (charsetName | DEFAULT_SYMBOL)
     | userVariable equal expr
     | AT_AT_SIGN_SYMBOL setVarIdentType? lvalueVariable equal setExprOrDefault
     | NAMES_SYMBOL (
@@ -2887,13 +2894,15 @@ bitExpr
     ;
 
 // $antlr-format groupedAlignments off
+// PARAM_MARKER stays the first primary alternative: the left-recursion rewrite puts an empty action
+// before the first one, and prediction ignores predicates behind it (columnRef needs isPureIdentifier).
 simpleExpr
-    : columnRef jsonOperator?                                                                                   # simpleExprColumnRef
+    : PARAM_MARKER                                                                                              # simpleExprParamMarker
+    | columnRef jsonOperator?                                                                                   # simpleExprColumnRef
     | runtimeFunctionCall                                                                                       # simpleExprRuntimeFunction
     | functionCall                                                                                              # simpleExprFunction
     | simpleExpr COLLATE_SYMBOL textOrIdentifier                                                                # simpleExprCollate
     | literalOrNull                                                                                             # simpleExprLiteral
-    | PARAM_MARKER                                                                                              # simpleExprParamMarker
     | rvalueSystemOrUserVariable                                                                                # simpleExpressionRValue
     | inExpressionUserVariableAssignment                                                                        # simpleExprUserVariableAssignment
     | sumExpr                                                                                                   # simpleExprSum
@@ -3056,7 +3065,7 @@ runtimeFunctionCall
     | HOUR_SYMBOL exprWithParentheses
     | INSERT_SYMBOL OPEN_PAR_SYMBOL expr COMMA_SYMBOL expr COMMA_SYMBOL expr COMMA_SYMBOL expr CLOSE_PAR_SYMBOL
     | INTERVAL_SYMBOL OPEN_PAR_SYMBOL expr (COMMA_SYMBOL expr)+ CLOSE_PAR_SYMBOL
-    | JSON_VALUE_SYMBOL OPEN_PAR_SYMBOL simpleExpr COMMA_SYMBOL textLiteral returningType? onEmptyOrError CLOSE_PAR_SYMBOL
+    | JSON_VALUE_SYMBOL OPEN_PAR_SYMBOL simpleExpr COMMA_SYMBOL textLiteral returningType? onEmptyOrError? CLOSE_PAR_SYMBOL
     | LEFT_SYMBOL OPEN_PAR_SYMBOL expr COMMA_SYMBOL expr CLOSE_PAR_SYMBOL
     | MINUTE_SYMBOL exprWithParentheses
     | MONTH_SYMBOL exprWithParentheses
@@ -3839,12 +3848,10 @@ functionDatetimePrecision
 charsetName
     : textOrIdentifier
     | BINARY_SYMBOL
-    | {this.isServerVersionLt80011()}? DEFAULT_SYMBOL
     ;
 
 collationName
     : textOrIdentifier
-    | {this.isServerVersionLt80011()}? DEFAULT_SYMBOL
     | {this.isServerVersionGe80018()}? BINARY_SYMBOL
     ;
 
@@ -4191,11 +4198,6 @@ likeOrWhere
     | whereClause
     ;
 
-onlineOption
-    : ONLINE_SYMBOL
-    | OFFLINE_SYMBOL
-    ;
-
 noWriteToBinLog
     : LOCAL_SYMBOL
     | NO_WRITE_TO_BINLOG_SYMBOL
@@ -4473,10 +4475,11 @@ real_ulonglong_number
     | LONG_NUMBER
     ;
 
+// A sign only before a number, as in signed_literal of sql_yacc.yy.
 signedLiteral
     : literal
-    | PLUS_OPERATOR ulong_number
-    | MINUS_OPERATOR ulong_number
+    | PLUS_OPERATOR numLiteral
+    | MINUS_OPERATOR numLiteral
     ;
 
 signedLiteralOrNull
@@ -4847,6 +4850,7 @@ identifierKeywordsUnambiguous
         | ENFORCED_SYMBOL
         | ENGINES_SYMBOL
         | ENGINE_SYMBOL
+        | ENGINE_ATTRIBUTE_SYMBOL
         | ENUM_SYMBOL
         | ERRORS_SYMBOL
         | ERROR_SYMBOL
@@ -5205,6 +5209,7 @@ identifierKeywordsUnambiguous
         | PARSE_TREE_SYMBOL
         | S3_SYMBOL
         | BERNOULLI_SYMBOL
+        | AUTO_SYMBOL
     )
     /* INSERT OTHER KEYWORDS HERE */
     ;

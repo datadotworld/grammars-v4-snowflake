@@ -21,7 +21,7 @@ function Get-GrammarSkip {
         Write-Host "Intentionally skipping grammar $Grammar target $Target."
         return $True
     }
-    $desc_targets = dotnet trxml2 "$Grammar/desc.xml" | Select-String '/desc/targets'
+    $desc_targets = dotnet trash xml2 "$Grammar/desc.xml" | Select-String '/desc/targets'
     if ($LASTEXITCODE -ne 0) {
         Write-Host "The desc.xml for $testname is malformed. Skipping."
         return $True
@@ -64,19 +64,36 @@ function Test-Grammar {
     $zzz = Get-Location
 
     $failStage = [FailStage]::Success
+    $failedList = @()
     
     $success = $true
     $start = Get-Date
 
     Write-Host "Building"
     # codegen
-    Write-Host "dotnet trgen -t $Target --template-sources-directory $templates"
-    $(& dotnet trgen -t $Target --template-sources-directory $templates; $status = $LASTEXITCODE) | Write-Host
+    Write-Host "dotnet trash gen -t $Target --template-sources-directory $templates"
+    $(& dotnet trash gen -t $Target --template-sources-directory $templates 2>&1; $status = $LASTEXITCODE) | Write-Host
     if ($status -ne 0) {
         $failStage = [FailStage]::CodeGeneration
-        Write-Host "trgen failed" -ForegroundColor Red
+        Write-Host "trgen failed with exit code $status" -ForegroundColor Red
+        Set-Location $cwd
+        return @{
+            Success     = $false
+            Stage       = $failStage
+            FailedCases = @("dotnet trash gen exited with code $status")
+        }
     }
-    $dirs = Get-ChildItem -Path "Generated-$Target*"
+    $dirs = @(Get-ChildItem -Path "Generated-$Target*")
+    if ($dirs.Count -eq 0) {
+        $failStage = [FailStage]::CodeGeneration
+        Write-Host "No code generated" -ForegroundColor Red
+        Set-Location $cwd
+        return @{
+            Success     = $false
+            Stage       = $failStage
+            FailedCases = @("dotnet trash gen produced no Generated-$Target* directory")
+        }
+    }
     foreach ($m in $dirs) {
         $targetgenerated = $m.Name
         Write-Host "targetgenerated is $targetgenerated"
@@ -91,7 +108,7 @@ function Test-Grammar {
             return @{
                 Success     = $false
                 Stage       = $failStage
-                FailedCases = @()
+                FailedCases = @("Generated directory $targetgenerated was not found")
             }
         }
         if ($failStage -ne [FailStage]::Success) {
@@ -111,7 +128,8 @@ function Test-Grammar {
 
         if ($buildResult -ne 0) {
             $failStage = [FailStage]::Compile
-            Write-Host "Build failed" -ForegroundColor Red
+            $failedList = @("$targetgenerated/build.ps1 exited with code $buildResult")
+            Write-Host "Build failed: $($failedList[0])" -ForegroundColor Red
         }
 
         Write-Host "Build completed, time: $((Get-Date) - $start)" -ForegroundColor Yellow
@@ -120,7 +138,7 @@ function Test-Grammar {
             return @{
                 Success     = $false
                 Stage       = $failStage
-                FailedCases = @()
+                FailedCases = $failedList
             }
         }
 
@@ -130,12 +148,21 @@ function Test-Grammar {
             Write-Host "--- Testing files ---"
             $workingDirectory = Get-Location
             Write-Host "The pwd is  $workingDirectory"
-            ./test.ps1
-            $passed = $LASTEXITCODE -eq 0
+            $testFailures = [System.Collections.Generic.List[string]]::new()
+            ./test.ps1 *>&1 | ForEach-Object {
+                $line = $_.ToString()
+                Write-Host "[$Directory/$targetgenerated] $line"
+                if ($line -match '^(Output differs:|Missing output:|Unexpected parse errors|Input is outside the example directory:)') {
+                    $testFailures.Add($line)
+                }
+            }
+            $testResult = $LASTEXITCODE
+            $passed = $testResult -eq 0
             if (! $passed) {
                 $success = $false
                 $failStage = [FailStage]::Test
-                Write-Host "Test completed, time: $((Get-Date) - $start2)" -ForegroundColor Yellow
+                $failedList = if ($testFailures.Count -gt 0) { $testFailures.ToArray() } else { @("$targetgenerated/test.ps1 exited with code $testResult") }
+                Write-Host "Test completed for $Directory ($targetgenerated), time: $((Get-Date) - $start2)" -ForegroundColor Yellow
                 Set-Location $cwd
                 return @{
                     Success     = $success
@@ -146,7 +173,7 @@ function Test-Grammar {
         }
     }
 
-    Write-Host "Test completed, time: $((Get-Date) - $start)" -ForegroundColor Yellow
+    Write-Host "Test completed for $Directory ($Target), time: $((Get-Date) - $start)" -ForegroundColor Yellow
     Set-Location $cwd
     return @{
         Success     = $success
@@ -290,6 +317,48 @@ function Get-GrammarsNeedsTest {
     return $grammars
 }
 
+function Initialize-CppRuntime {
+    # Builds the ANTLR4 C++ runtime once into a temporary directory and
+    # exports TRASH_ANTLR4_RUNTIME_ROOT. Returns the temp directory (for
+    # cleanup), or $null on failure. Mirrors the equivalent step in test.sh.
+    Write-Host "Building the shared ANTLR C++ runtime once for this test run." -ForegroundColor Green
+    $runDir = Join-Path ([System.IO.Path]::GetTempPath()) ("trash-cpp-runtime." + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
+    New-Item -ItemType Directory -Path $runDir | Out-Null
+    $buildDir = (Join-Path $runDir "build") -replace '\\', '/'
+    $templateDir = (Join-Path $templates "Cpp") -replace '\\', '/'
+    $sourceDir = (Join-Path $rootdir "cpp-runtime") -replace '\\', '/'
+
+    $cmakeArgs = @("-S", $sourceDir, "-B", $buildDir, "-DTRASH_CPP_TEMPLATE_DIR=$templateDir")
+    if ($IsWindows) {
+        $cmakeArgs += @("-G", "Visual Studio 18 2026", "-A", "x64")
+    }
+    & cmake @cmakeArgs 2>&1 | Write-Host
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Configuring the shared C++ runtime failed." -ForegroundColor Red
+        return $null
+    }
+    & cmake --build $buildDir --config Release --target build_runtime 2>&1 | Write-Host
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Building the shared C++ runtime failed." -ForegroundColor Red
+        return $null
+    }
+
+    $root = "$buildDir/antlr4_runtime/src/antlr4_runtime"
+    if ($IsWindows) {
+        $lib = "$root/runtime/Cpp/runtime/Release/antlr4-runtime-static.lib"
+    }
+    else {
+        $lib = "$root/runtime/Cpp/runtime/libantlr4-runtime.a"
+    }
+    if (! (Test-Path -LiteralPath $lib -PathType Leaf)) {
+        Write-Host "C++ runtime build did not produce $lib" -ForegroundColor Red
+        return $null
+    }
+    $env:TRASH_ANTLR4_RUNTIME_ROOT = $root
+    Write-Host "TRASH_ANTLR4_RUNTIME_ROOT = $root"
+    return $runDir
+}
+
 function Test-AllGrammars {
     param (
         $PreviousCommit,
@@ -315,22 +384,44 @@ Write-Host "CurrentCommit = $CurrentCommit"
     $t = Get-Date
     $failedGrammars = @()
     $failedCases = @()
-    foreach ($g in $grammars) {
-        $state = Test-Grammar -Directory $g -Target $Target
-        if (!$state.Success) {
-            $success = $false
-            $failedGrammars += $g
-            $failedCases += $state.FailedCases
-            Write-Host "$g failed" -ForegroundColor Red
-        }        
+
+    # Compile the C++ runtime once for this invocation. The generated
+    # CMakeLists.txt imports it via TRASH_ANTLR4_RUNTIME_ROOT instead of
+    # building its own copy (see templates/Cpp/st.CMakeLists.txt).
+    $cppRunDir = $null
+    if ($Target -eq "Cpp" -and @($grammars).Count -gt 0) {
+        $cppRunDir = Initialize-CppRuntime
+        if (! $cppRunDir) {
+            exit 1
+        }
+    }
+
+    try {
+        foreach ($g in $grammars) {
+            $state = Test-Grammar -Directory $g -Target $Target
+            if (!$state.Success) {
+                $success = $false
+                $failedGrammars += "$g ($($state.Stage))"
+                $failedCases += $state.FailedCases
+                Write-Host "$g failed at stage $($state.Stage) for target $Target" -ForegroundColor Red
+            }
+        }
+    }
+    finally {
+        if ($cppRunDir) {
+            Remove-Item Env:TRASH_ANTLR4_RUNTIME_ROOT -ErrorAction SilentlyContinue
+            Remove-Item -Recurse -Force -LiteralPath $cppRunDir -ErrorAction SilentlyContinue
+        }
     }
     Write-Host "finished in $((Get-Date)-$t)" -ForegroundColor Yellow
     if ($success) {
         exit 0
     }
     else {
-        Write-Error "Failed grammars: $([String]::Join(' ', $failedGrammars))"
-        Write-Error "Failed cases: $([String]::Join(' ', $failedCases))"
+        Write-Host "Failed grammars: $([String]::Join('; ', $failedGrammars))" -ForegroundColor Red
+        foreach ($failedCase in $failedCases) {
+            Write-Host "  $failedCase" -ForegroundColor Red
+        }
         exit 1
     }
 }

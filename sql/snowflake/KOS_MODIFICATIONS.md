@@ -185,6 +185,17 @@ This fork contains the ANTLR Snowflake grammar used by the data.world KOS Snowfl
 
 ---
 
+### 2026-12-02 - Sync with upstream master; API as non-reserved word
+
+**File**: SnowflakeParser.g4, SnowflakeLexer.g4
+**Issue**: DEF0984454 - view lineage was silently lost when view SQL used `API` as a column name or alias (e.g. `SELECT T.A AS API FROM S.T T`), because `API` is a lexer keyword and was not accepted as an identifier. Snowflake does not reserve `API`.
+**Change**: Added `API` to `non_reserved_words`. Also merged upstream antlr/grammars-v4 master (445 commits) into this branch: upstream's `over_clause` now uses `window_partition_by` (KOS's `window_frame` support was re-applied on top of it), `predicate` takes upstream's slimmed form (KOS's `REGEXP` remains in `expr`), and upstream's own `EXTRACT` token replaces KOS's duplicate definition.
+**Reason**: Snowflake accepts `API` as an identifier; the fork's master was last synced in Oct 2025.
+**Testing**: KOS SnowflakeAntlr*Test suites (140 tests), plus new tests for `API` as a column alias and as a bare column.
+**Upstream Compatible**: Yes for `API`
+
+---
+
 ## Future Modifications Template
 
 When making additional changes, document them here:

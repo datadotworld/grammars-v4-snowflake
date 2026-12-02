@@ -6,9 +6,9 @@ Ken Domino, FSF
 
 ## Source
 
-https://git.savannah.gnu.org/cgit/bison.git/tree/src/parse-gram.y
+https://raw.githubusercontent.com/silicon-lang/bison/refs/heads/master/src/parse-gram.y (mirror)
 
-## Links
+## Reference
 
 [wikipedia](https://en.wikipedia.org/wiki/GNU_Bison)
-[pldb](https://pldb.pub/concepts/bison.html)
+* [pldb](http://pldb.io/concepts/bison)

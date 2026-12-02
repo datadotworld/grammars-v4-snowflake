@@ -319,15 +319,16 @@ fragment HEXDIGIT
     : [0-9a-fA-F]
     ;
 
-// Only lower case 'x' and 'b' count for hex + bin numbers. Otherwise it's an identifier.
+// The 0x and 0b prefixes are lower case only; the quoted forms X'..' and B'..' take either case.
+// A quoted hex literal has an even number of digits.
 HEX_NUMBER
     : ('0x' HEXDIGIT+)
-    | ('x\'' HEXDIGIT+ '\'')
+    | ([xX] '\'' (HEXDIGIT HEXDIGIT)* '\'')
     ;
 
 BIN_NUMBER
     : ('0b' [01]+)
-    | ('b\'' [01]+ '\'')
+    | ([bB] '\'' [01]* '\'')
     ;
 
 INT_NUMBER
@@ -1171,6 +1172,10 @@ GEOMETRYCOLLECTION_SYMBOL
     : G E O M E T R Y C O L L E C T I O N
     ;                                                                                     // MYSQL
 
+GEOMCOLLECTION_SYMBOL
+    : G E O M C O L L E C T I O N -> type(GEOMETRYCOLLECTION_SYMBOL)
+    ;                                                                                     // Synonym
+
 GEOMETRY_SYMBOL
     : G E O M E T R Y
     ;
@@ -1815,10 +1820,6 @@ NVARCHAR_SYMBOL
     : N V A R C H A R
     ;
 
-OFFLINE_SYMBOL
-    : O F F L I N E
-    ;
-
 OFFSET_SYMBOL
     : O F F S E T
     ;
@@ -1829,10 +1830,6 @@ ON_SYMBOL
 
 ONE_SYMBOL
     : O N E
-    ;
-
-ONLINE_SYMBOL
-    : O N L I N E
     ;
 
 ONLY_SYMBOL
@@ -2188,7 +2185,7 @@ RETURNS_SYMBOL
     ;                                                                                     // SQL-2003-R
 
 RETURN_SYMBOL
-    : R E T U R N?
+    : R E T U R N
     ;                                                                                     // SQL-2003-R
 
 REVERSE_SYMBOL
@@ -2939,11 +2936,11 @@ RECURSIVE_SYMBOL
     ;                                                                                     // SQL-1999-R
 
 JSON_OBJECTAGG_SYMBOL
-    : J S O N '_' O B J E C T A G G
+    : J S O N '_' O B J E C T A G G                                                       { this.doJsonObjectagg(); }
     ;                                                                                     // SQL-2015-R
 
 JSON_ARRAYAGG_SYMBOL
-    : J S O N '_' A R R A Y A G G
+    : J S O N '_' A R R A Y A G G                                                         { this.doJsonArrayagg(); }
     ;                                                                                     // SQL-2015-R
 
 OF_SYMBOL
@@ -3318,6 +3315,11 @@ SOURCE_COMPRESSION_ALGORITHM_SYMBOL
     : S O U R C E '_' C O M P R E S S I O N '_' A L G O R I T H M                         {this.isServerVersionGe80023()}?
     ;                                                                                     // MYSQL
 
+SOURCE_COMPRESSION_ALGORITHMS_SYMBOL
+    : S O U R C E '_' C O M P R E S S I O N '_' A L G O R I T H M S                       {this.isServerVersionGe80023()}?
+      -> type(SOURCE_COMPRESSION_ALGORITHM_SYMBOL)
+    ;                                                                                     // MYSQL
+
 SOURCE_CONNECT_RETRY_SYMBOL
     : S O U R C E '_' C O N N E C T '_' R E T R Y                                         {this.isServerVersionGe80023()}?
     ;                                                                                     // MYSQL
@@ -3580,6 +3582,9 @@ INVALID_INPUT
     | [\u000E-\u001F] // More control codes.
     | '['
     | ']'
+    | [xX] '\'' HEXDIGIT (HEXDIGIT HEXDIGIT)* '\'' // A quoted hex literal with an odd number of digits.
+    | [xX] '\'' HEXDIGIT* ~['0-9a-fA-F] // A quoted hex literal with a character other than a hex digit.
+    | [bB] '\'' [01]* ~['01] // A quoted bit literal with a character other than 0 or 1.
     ;
 
 // String and text types.
@@ -3587,7 +3592,7 @@ INVALID_INPUT
 // The underscore charset token is used to defined the repertoire of a string, though it conflicts
 // with normal identifiers, which also can start with an underscore.
 UNDERSCORE_CHARSET
-    : UNDERLINE_SYMBOL [a-z0-9]+ { this.doUnderscoreCharset(); }
+    : UNDERLINE_SYMBOL [a-zA-Z0-9]+ { this.doUnderscoreCharset(); }
     ;
 
 // TODO: check in the semantic phase that starting and ending tags are the same.
@@ -3624,7 +3629,7 @@ fragment DOUBLE_QUOTE
     ;
 
 BACK_TICK_QUOTED_ID
-    : BACK_TICK (({this.isBackTickQuotedId()}? '\\')? .)*? BACK_TICK
+    : BACK_TICK ( BACK_TICK BACK_TICK | ~[`] )* BACK_TICK
     ;
 
 DOUBLE_QUOTED_TEXT
