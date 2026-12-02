@@ -163,6 +163,28 @@ This fork contains the ANTLR Snowflake grammar used by the data.world KOS Snowfl
 
 ---
 
+### 2025-12-29 - Eliminate Exponential Parse Ambiguity in Expressions
+
+**Status**: Grammar tuned to remove an O(2^N) ambiguity that made some SQL statements take a very long time to parse (KOS PR #1785)
+
+**Changes to SnowflakeParser.g4:**
+
+1. **Removed `full_column_name` alternative from `primitive_expression`** (line ~4162)
+   - **Issue**: `id_ ('.' id_)*` and `full_column_name` matched the same input, so nested expressions had exponentially many parse paths
+   - **Change**: Dropped `| full_column_name`; the `id_ ('.' id_)*` alternative now covers both JSON field access and column names
+   - **Testing**: KOS Snowflake ANTLR parser tests; previously slow statements now parse promptly
+
+2. **Added LOCATION to non-reserved words** (line ~3758)
+   - **Issue**: LOCATION used as a column/identifier name caused parse failures
+   - **Change**: Added `| LOCATION` to `non_reserved_words`
+
+3. **Moved `qualified_column_name` rule next to `column_elem`** (line ~4007)
+   - **Change**: Position only, no semantic change
+
+**Upstream Compatible**: Yes
+
+---
+
 ## Future Modifications Template
 
 When making additional changes, document them here:

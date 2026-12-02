@@ -3755,6 +3755,7 @@ keyword
     | LAG
     | LANGUAGE
     | LENGTH
+    | LOCATION
     | MAX_CONCURRENCY_LEVEL
     | MODE
     | NOORDER
@@ -4003,6 +4004,13 @@ column_name
     : (id_ '.')? id_
     ;
 
+qualified_column_name
+    : id_ DOT id_ DOT id_ DOT id_  // db.schema.table.column
+    | id_ DOT id_ DOT id_           // schema.table.column
+    | id_ DOT id_                   // table.column
+    | id_                           // column
+    ;
+
 column_list
     : column_name (COMMA column_name)*
     ;
@@ -4151,9 +4159,8 @@ primitive_expression
     : DEFAULT //?
     | NULL_
     | COLON id_  // bind variable
-    | id_ ('.' id_)* // json field access
+    | id_ ('.' id_)* // json field access AND column names - CRITICAL: removed full_column_name to fix O(2^N) ambiguity
     | id_ '.' STAR
-    | full_column_name
     | literal
     | ARRAY_Q
     | AUTO_Q
@@ -4381,13 +4388,6 @@ column_elem_star
 column_elem
     : qualified_column_name
     | object_name_or_alias? DOLLAR column_position
-    ;
-
-qualified_column_name
-    : id_ DOT id_ DOT id_ DOT id_  // db.schema.table.column
-    | id_ DOT id_ DOT id_           // schema.table.column
-    | id_ DOT id_                   // table.column
-    | id_                           // column
     ;
 
 object_name_or_alias
